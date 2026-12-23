@@ -3,9 +3,11 @@
 A Claude Code mod that shows, in one quiet row above the prompt, how long the prompt cache stays warm,
 how big the context is and how much of the rate limits is used. Made for the Code tab of the Claude Desktop app.
 
-```text
-58m ▬▬▬▬▬─                                            ctx 298k   5h 8%   wk 6%
-```
+Warm, about to lapse, cold:
+
+<img src="docs/warm.png" width="780" alt="Warm: 59m, a full bar, ctx 339k, 5h 11%, wk 6%">
+<img src="docs/lapsing.png" width="780" alt="About to lapse: 4:42 in the warning colour, half a bar part left">
+<img src="docs/cold.png" width="780" alt="Cold: an empty bar and the note 'next message rewrites 186k tokens'">
 
 ## Why
 
