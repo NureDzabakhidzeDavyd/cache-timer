@@ -1,0 +1,17 @@
+/**
+ * What the row draws from: the engine's figures (`$.session.usage()`) and the
+ * clock reading they were taken at. Self-contained: a contract may not import.
+ */
+export type Snap = {
+  now: number
+  /** Null before the conversation's first response. */
+  cache: { isWarm: boolean; expiresAt?: number; ttl: '5m' | '1h'; recacheTokens?: number } | null
+  context: { tokens?: number; percent?: number }
+  limits: { kind: string; percentUsed: number; resetsAt?: string }[]
+}
+
+declare module 'claude-code' {
+  interface PluginState {
+    'cache-timer': { snap: Snap | null }
+  }
+}
