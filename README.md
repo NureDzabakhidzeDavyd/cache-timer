@@ -46,7 +46,8 @@ cold. Only the figures use signal colours: warning from 70 %, error from 90 %. T
 than the app's own.
 
 In the apps the bar takes the room the row has free and gives way first when there is less. In a narrow
-column (a side panel, a phone) the figures move under the cache as one group. In the terminal the bar is 18
+column (a side panel, a phone) the figures move under the cache as one group, and two buttons that do not fit beside the bar go under
+it. In the terminal the bar is 18
 cells. Before the first reply of a conversation there is nothing to show, and the mod
 draws nothing.
 

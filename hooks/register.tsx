@@ -396,6 +396,8 @@ export const register: Register = on => {
               flexShrink={1}
               minWidth={0}
               alignItems="center"
+              // Two buttons on a phone: they go under the bar instead of squeezing it out.
+              flexWrap="wrap"
               gap="sm"
             >
               <Box key="time" flexShrink={0}>

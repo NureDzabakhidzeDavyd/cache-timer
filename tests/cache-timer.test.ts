@@ -677,10 +677,11 @@ test('layout: the bar gives way before the button, the glyph stays with the last
     const figures = await ui.find({ key: 'figures' })
     const tail = await ui.find({ key: 'tail' })
 
-    // The time, the bar and the button never part; the note is outside, so it can go under them.
+    // The time, the bar and the buttons are one group; the note is outside, so it can go under them.
     expect(head?.text).toMatch(/4:42.*Keep warm/)
     expect(head?.text).not.toMatch(/about to lapse/)
-    expect(head?.props.flexWrap).toBeUndefined()
+    // Where two buttons do not fit beside the bar (a phone), they go under it.
+    expect(head?.props.flexWrap).toBe('wrap')
     // In the apps the bar starts short and takes what the line has free, so
     // the figures leave the line last; the terminal keeps a bar of 18 cells.
     const [width, flexGrow] = surface === 'terminal' ? [18, 0] : [6, 1]
