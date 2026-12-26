@@ -12,6 +12,6 @@ export type Snap = {
 
 declare module 'claude-code' {
   interface PluginState {
-    'cache-timer': { snap: Snap | null }
+    'cache-timer': { snap: Snap | null; armed: boolean; info: boolean }
   }
 }

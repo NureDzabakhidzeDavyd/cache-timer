@@ -5,9 +5,9 @@ how big the context is and how much of the rate limits is used. Made for the Cod
 
 Warm, about to lapse, cold:
 
-<img src="docs/warm.png" width="780" alt="Warm: 59m, a full bar, ctx 339k, 5h 11%, wk 6%">
-<img src="docs/lapsing.png" width="780" alt="About to lapse: 4:42 in the warning colour, half a bar part left">
-<img src="docs/cold.png" width="780" alt="Cold: an empty bar and the note 'next message rewrites 186k tokens'">
+<img src="docs/warm.png" width="780" alt="Warm, light theme: 58m, a bar across the row, ctx 183k, 5h 4%, wk 13%, and the note open under it with its link to the docs">
+<img src="docs/lapsing.png" width="780" alt="About to lapse, light theme: 4:29, part of the first bar part left, the Keep warm button and the note 'about to lapse'">
+<img src="docs/cold.png" width="780" alt="Cold, dark theme: an empty bar, the Compact button and the note 'next message rewrites 189k tokens'">
 
 ## Why
 
@@ -20,32 +20,61 @@ so the cost of a pause is visible before it is paid.
 
 - **Time left** until the cache goes cold: whole minutes (`58m`), and minutes and seconds in the last five
   (`3:41`). `cold` once it has lapsed.
-- **A short bar** cut into parts: ten minutes each for the 1 hour cache, a minute each for the 5 minute one.
-  It burns down from the right, in the theme's own brand colour, so it follows light and dark.
+- **A bar** cut into parts: ten minutes each for the 1 hour cache, a minute each for the 5 minute one.
+  It burns down from the right, in blue (`#4a9ff5`), the same in light and dark.
 - **A note, only when it matters**: `about to lapse` in the last five minutes of an hour (the last minute of
   five), `next message rewrites 298k tokens` when the cache is cold and the engine knows the size.
 - **Figures at the right edge**: `ctx` is the context in tokens; `5h` and `wk` are the 5 hour and weekly rate
   limits. A limit shows when it resets (`2h05m`) only once it is at 70 % or more. A limit whose window has
   already reset is left out until the next response reports it afresh.
+- **Keep warm**, a button in the last quarter of the cache's lifetime (the last 15 minutes of an hour, the
+  last 1:15 of five) while Claude is not working: one small request that reads the cache and so starts its
+  lifetime again. Earlier a press would buy little, so the row stays without it; in an hour it comes as the
+  time turns from `15m` to `14m`. A toast says what it came to: `Cache kept warm: 186k tokens read`, or that
+  it missed the cache, or hit the usage limit. It looks at the cache again before sending: with under five
+  seconds left, or the cache already cold, it sends nothing and says so. While a compaction is queued or
+  running a press sends nothing either.
+- **Compact**, a button when the cache is cold or the context is 200k tokens or more, and Claude is not
+  working. The first press only asks (`Confirm?` for five seconds); a second press in that time, at
+  least half a second after the first so that a double click does not answer for you, runs `/compact` as soon
+  as the session is idle, once: further presses do nothing until it has run. A compaction cannot be undone.
+- **ⓘ** at the far right: a press opens three lines on what warm and cold cost, with a link to Anthropic's
+  docs; another press closes them.
 
-Colour is a signal, not decoration: the time and bar turn to the warning colour when the cache is about to
-lapse and the time to the error colour when it is cold; a figure turns warning from 70 % and error from 90 %.
+The cache side stays calm: the bar is blue in every state, the note is grey, and so is the time once it is
+cold. Only the figures use signal colours: warning from 70 %, error from 90 %. The text is a step smaller
+than the app's own.
 
-In a narrow column (a side panel open) the figures move to the next line whole instead of being cut off.
-Before the first reply of a conversation there is nothing to show, and the mod draws nothing.
+In the apps the bar takes the room the row has free and gives way first when there is less. In a narrow
+column (a side panel, a phone) the figures move under the cache as one group. In the terminal the bar is 18
+cells. Before the first reply of a conversation there is nothing to show, and the mod
+draws nothing.
 
 ## What it does and does not do
 
-It reads the figures Claude Code already has (`$.session.usage()`), reads the clock, keeps one value of its own
-and draws. No files, no network, no processes, no model requests, so it costs nothing to run.
-`claude plugin validate .` lists exactly that:
+It reads the figures Claude Code already has (`$.session.usage()`), reads the clock, keeps three small values
+of its own and draws. No files, no network of its own, no processes.
+
+It sends a request only when you press a button, never by itself, so it costs nothing until then:
+
+| Press | What is sent | What it costs |
+| --- | --- | --- |
+| Keep warm | one request over the conversation as it was last sent, asking for the single word `ok` | a cache read of the context, 0.1x the input price, plus the few tokens of the request and its reply. A request that misses the cache writes the context again, at 1.25x (5 minute cache) or 2x (1 hour cache): the cost a press is there to avoid, and the toast says when it happened |
+| Compact, the second press | `/compact`, as if you typed it | a model request over the whole conversation, like any `/compact`; the mod does not measure it. What it buys is a smaller context for every turn after |
+
+The multipliers are from Anthropic's
+[prompt caching docs](https://platform.claude.com/docs/en/build-with-claude/prompt-caching). On a subscription
+a press counts against the 5 hour and weekly limits instead of money.
+
+`claude plugin validate .` lists everything the mod can reach:
 
 ```text
 hooks: session.start, session.measure, ui.render{component=AbovePrompt}
-calls: $.clock.after, $.clock.now, $.session.usage, $.state.get, $.state.set, $.ui.resolve
+calls: $.clock.after, $.clock.now, $.command.run, $.model.fork, $.session.usage, $.state.get, $.state.set, $.ui.resolve, $.ui.toast
 ```
 
-It does not keep the cache warm, has no buttons and sends no notifications.
+`$.model.fork` is Keep warm; `$.command.run` runs `/compact` and no other command. The mod never keeps the
+cache warm by itself, and its only notifications are the toasts after a press.
 
 ## Load it
 
@@ -79,7 +108,9 @@ CC="$HOME/Library/Application Support/Claude/claude-code-fixed/a/claude.app/Cont
 
 The tests mount the row through the engine with a clock that only the test moves, and check the texts, the
 colours and the bar for each state: warm, about to lapse, cold, no cache yet, no limits; the 70 % and 90 %
-thresholds; and that the countdown survives a failed reading and picks up new figures after a turn.
+thresholds; that the countdown survives a failed reading and picks up new figures after a turn; and the
+buttons: when each shows, what a press sends, and what the toast says for each outcome. The tests stand in
+for the engine, so a new engine call is also tried once in a real session before it is trusted.
 
 ## Limits
 
@@ -87,11 +118,16 @@ thresholds; and that the countdown survives a failed reading and picks up new fi
   Anthropic's side is not seen.
 - While the cache is cold the row re-reads the figures once a minute and at the end of each turn, so after a
   message re-warms the cache it can still say `cold` for up to a minute.
+- After a compaction the engine has no context size until the next request: `ctx` leaves the row and comes
+  back, smaller, with the next message.
+- Compact goes through `/compact` because the apps refuse a mod's direct compaction call (engine 2.1.355:
+  "not available in a headless session yet").
 - The mods API is early access and changes between Claude Code releases. Written and tested on engine
-  2.1.354; the tests also pass on 2.1.322.
+  2.1.355, tested on 2.1.358; the tests also pass on 2.1.322.
 - The look was tuned for the Desktop app. A terminal draws the same row from the same code, unpolished.
 
 ## Credit
 
 The idea and the first look come from [iamomiid/cache-countdown](https://github.com/iamomiid/cache-countdown)
-(MIT). This is an independent, smaller implementation: it only reads and draws the figures the engine reports.
+(MIT), and so do the two buttons. This is an independent, smaller implementation: it draws the figures the
+engine reports and never sends anything on a timer.

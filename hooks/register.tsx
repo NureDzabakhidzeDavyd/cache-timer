@@ -1,5 +1,10 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register, Timer } from 'claude-code'
+import type {
+  EngineInterface,
+  ModelForkResult,
+  Register,
+  Timer,
+} from 'claude-code'
 
 import type { Snap } from '../types'
 
@@ -9,6 +14,28 @@ const DAY = 24 * HOUR
 // From here down the time left is shown, and read again, by the second.
 const BY_SECOND = 5 * MINUTE
 const LABELS: Record<string, string> = { five_hour: '5h', seven_day: 'wk' }
+// The bar, in every state.
+const BLUE = '#4a9ff5'
+// Every text of the row: a step under the app's own, like the bar under the prompt.
+const SIZE = 'footnote'
+// Keep warm asks for one word: the request is there to read the cache, not for its answer.
+const PING = 'Reply with the single word: ok'
+// Compact is offered from this many tokens of context, and whenever the cache is cold.
+const BIG = 200_000
+// How long an armed Compact waits for its second press.
+const ARMED_FOR = 5000
+// A confirming press counts only this long after the press that armed, so a
+// double click asks and does not also answer.
+const CONFIRM_AFTER = 500
+// With less than this left, a Keep warm may reach the API after the cache has lapsed.
+const TOO_LATE = 5000
+// What the row means, for whoever presses the glyph at its end.
+const NOTE = [
+  'Claude caches this conversation for 5 min or 1 h after each request.',
+  'Warm: the next message reads it at about a tenth of the input price. Cold: it is written again at 1.25-2x.',
+  'Keep warm restarts the clock with one small request. Compact shrinks what is cached.',
+]
+const DOCS = 'https://platform.claude.com/docs/en/build-with-claude/prompt-caching'
 
 type Tone = 'warning' | 'error' | undefined
 // A figure of the row: `ctx 274k`, `5h 7%`. `reset` is filled only once the
@@ -16,17 +43,43 @@ type Tone = 'warning' | 'error' | undefined
 type Meter = { label: string; value: string; tone: Tone; reset: string }
 // `parts` is the lifetime cut into equal stretches, each a whole percent, 0
 // to 100, of how much of that stretch is still ahead.
-type View = { time: string; parts: number[]; tone: Tone; note: string; meters: Meter[] }
+type View = {
+  time: string
+  parts: number[]
+  isCold: boolean
+  // The last quarter of the lifetime: a Keep warm is worth its request.
+  canWarm: boolean
+  note: string
+  meters: Meter[]
+}
 
 const snap = atom({ plugin: 'cache-timer', key: 'snap' } as const, null)
 
+// True between the two presses of Compact.
+const armed = atom({ plugin: 'cache-timer', key: 'armed' } as const, false)
+// True while the note is open under the row.
+const info = atom({ plugin: 'cache-timer', key: 'info' } as const, false)
+
 let timer: Timer | undefined
+let disarm: Timer | undefined
+// True while a Keep warm request is out: a second press makes no second one.
+let isWarming = false
+// True from the confirming press until `/compact` has run: no second one is queued.
+let isCompacting = false
+// True for the first half second after Compact was armed.
+let isTooSoon = false
+
+function why(e: unknown): string {
+  return e instanceof Error ? e.message : String(e)
+}
 
 // Reads the engine's figures, stores them (the write redraws the row) and
-// arms the next reading for the moment the shown time changes.
-async function refresh($: EngineInterface): Promise<void> {
+// arms the next reading for the moment the shown time changes. Returns what
+// it read, null when the reading failed.
+async function refresh($: EngineInterface): Promise<Snap | null> {
   // Cold, or the reading failed: look again in a minute.
   let wait = MINUTE
+  let seen: Snap | null = null
 
   try {
     const [usage, now] = await Promise.all([$.session.usage(), $.clock.now()])
@@ -37,6 +90,7 @@ async function refresh($: EngineInterface): Promise<void> {
       limits: usage.rateLimits,
     }
     await update($, snap, () => next)
+    seen = next
 
     const left = msLeft(next)
 
@@ -50,6 +104,115 @@ async function refresh($: EngineInterface): Promise<void> {
 
   timer?.cancel()
   timer = $.clock.after(wait, () => void refresh($))
+
+  return seen
+}
+
+// What a Keep warm press came to, as its toast says it.
+function warmed(r: ModelForkResult): string {
+  if (r.isAnswered || r.reason === 'empty-reply') {
+    const { cache_read_input_tokens: read, cache_creation_input_tokens: written } = r.usage
+
+    // A hit writes only the few tokens of the request itself.
+    return written > read
+      ? `Keep warm missed the cache: ${tokens(written)} tokens were written again`
+      : `Cache kept warm: ${tokens(read)} tokens read`
+  }
+
+  if (r.reason === 'nothing-to-fork') {
+    return 'Nothing to keep warm yet'
+  }
+
+  return r.reason === 'api-error' && r.error === 'rate_limit'
+    ? 'Keep warm hit the usage limit'
+    : `Keep warm failed: ${r.reason}`
+}
+
+// One small request over the conversation as it was last sent: the cache
+// serves it, and a read starts the cache's lifetime again.
+async function keepWarm($: EngineInterface): Promise<void> {
+  // A compaction is about to replace the conversation: reading it buys nothing.
+  if (isWarming || isCompacting) {
+    return
+  }
+
+  isWarming = true
+  let said: string
+
+  try {
+    // The row can be behind (a reading that failed, a Mac that slept), and a
+    // request over a lapsed cache writes the whole conversation again: look first.
+    const now = await refresh($)
+
+    said =
+      now === null
+        ? 'Keep warm skipped: the cache could not be read'
+        : msLeft(now) < TOO_LATE
+          ? 'Too late to keep warm: the cache has lapsed'
+          : warmed(await $.model.fork({ prompt: PING }))
+  } catch (e) {
+    said = `Keep warm failed: ${why(e)}`
+  } finally {
+    isWarming = false
+  }
+
+  $.ui.toast(said)
+  await refresh($)
+}
+
+// `/compact`, as if typed. The apps run a compaction only inside a turn and
+// refuse `$.session.compact` there ("not available in a headless session
+// yet", 2.1.355); the command is taken there and in the terminal alike.
+async function runCompact($: EngineInterface): Promise<void> {
+  let said = 'Conversation compacted'
+
+  try {
+    // A good run prints nothing as text; one that could not start says why
+    // (`Error: No messages to compact`).
+    const { text } = await $.command.run({ command: 'compact' })
+
+    if (text) {
+      said = `Compact: ${text}`
+    }
+  } catch (e) {
+    said = `Could not compact: ${why(e)}`
+  } finally {
+    isCompacting = false
+  }
+
+  $.ui.toast(said)
+  // No `session.measure` follows a compaction: read the figures here.
+  await refresh($)
+}
+
+// A compaction cannot be undone, so the first press only asks: the button
+// reads `Confirm?` for five seconds, and a press in that time, from
+// half a second on, compacts.
+async function compact($: EngineInterface, isArmed: boolean): Promise<void> {
+  // `isArmed` is from the draw the press landed on, so both presses of a
+  // double click can carry the same one: everything up to the first `await`
+  // decides. For half a second after the press that armed, and while a
+  // compaction is queued or running, a press does nothing.
+  if (isCompacting || isTooSoon) {
+    return
+  }
+
+  disarm?.cancel()
+
+  if (isArmed) {
+    isCompacting = true
+    // From a timer, not from the press itself: `$.command.run` rejects inside
+    // a hook the engine is waiting on.
+    $.clock.after(0, () => void runCompact($))
+  } else {
+    disarm = $.clock.after(ARMED_FOR, () => void update($, armed, () => false))
+    isTooSoon = true
+    $.clock.after(CONFIRM_AFTER, () => {
+      isTooSoon = false
+    })
+  }
+
+  await update($, armed, () => !isArmed)
 }
 
 function msLeft({ now, cache }: Snap): number {
@@ -131,7 +294,9 @@ function view(s: Snap): View | null {
         ? `${Math.floor(left / MINUTE)}:${pad(Math.floor(left / 1000) % 60)}`
         : `${Math.floor(left / MINUTE)}m`,
     parts: Array.from({ length: count }, (_, i) => share(left - i * part, part)),
-    tone: isCold ? 'error' : isLapsing ? 'warning' : undefined,
+    isCold,
+    // 15 minutes of an hour, 1:15 of five: wide enough to be met on purpose.
+    canWarm: !isCold && left <= (count * part) / 4,
     note: isCold
       ? rewrite
         ? `next message rewrites ${tokens(rewrite)} tokens`
@@ -145,6 +310,8 @@ function view(s: Snap): View | null {
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
+    // A reload keeps the state and drops the timer that would disarm it.
+    await update($, armed, () => false)
     await refresh($)
 
     return next(e)
@@ -165,45 +332,155 @@ export const register: Register = on => {
       return next(e)
     }
 
-    const { Box, Text } = $.ui.resolve(e)
+    const { Box, Button, Link, Text } = $.ui.resolve(e)
+    const isArmed = await read($, armed)
+    const isOpen = await read($, info)
+    const ctx = s?.context.tokens ?? 0
+    // A button shows only where its press is worth it: never while a turn runs
+    // (the turn itself keeps the cache warm, and a compaction would wait for
+    // it), Keep warm only in the last quarter of the cache's lifetime - earlier
+    // a press buys little, once cold it would write the whole conversation again.
+    const canWarm = !e.props.isWorking && v.canWarm
+    const canCompact = !e.props.isWorking && (v.isCold || ctx >= BIG)
     // A part of the bar is a coloured Box inside a track: a hairline in the
     // apps, a row of cells in the terminal.
     const isTerminal = e.surface === 'terminal'
-    const height = isTerminal ? 1 : 0.3
+    const height = isTerminal ? 1 : 0.2
     const track = isTerminal ? 'userMessageBackground' : 'promptBorder'
+    // In the apps the bar is the elastic part of the row: it starts from six
+    // cells, so the figures stay on the line for as long as a short bar fits,
+    // and it takes whatever the line has free. The terminal keeps its 18 cells.
+    const [barWidth, stretch] = isTerminal ? [18, 0] : [6, 1]
 
-    // One row that wraps: the time and its short bar on the left, the figures
-    // at the right edge (the left group takes the width between them). In a
-    // narrow column a figure moves to the next line whole instead of being cut.
+    const figures = v.meters.map(m => (
+      <Box flexShrink={0} gap="xs">
+        <Text size={SIZE} dimColor>
+          {m.label}
+        </Text>
+        <Text size={SIZE} color={m.tone}>
+          {m.value}
+        </Text>
+        {m.reset !== '' && (
+          <Text size={SIZE} dimColor>
+            {m.reset}
+          </Text>
+        )}
+      </Box>
+    ))
+    // The glyph wraps together with the last figure, never onto a line of its own.
+    const last = figures.pop()
+    // A phone is about 26 cells wide: closer together, the figures share a line.
+    const apart = e.surface === 'mobile' ? 2 : 'lg'
+
+    // Two groups in a row that wraps: the cache on the left, taking the width
+    // between them, the figures at the right edge. The bar fills what is free
+    // and gives way first. Too narrow even for a short bar (a side panel, a
+    // phone): the figures go under the cache, whole, and the note under the
+    // time, the bar and the button. A press on the glyph opens what the row means
+    // as lines under it, in the band's own flow: nothing to hover, nothing cut.
     return (
-      <Box key="row" alignItems="center" flexWrap="wrap" columnGap="lg">
-        <Box flexGrow={1} alignItems="center" flexWrap="wrap" columnGap="sm">
-          <Box alignItems="center" gap="sm">
-            <Text bold color={v.tone}>
-              {v.time}
-            </Text>
-            <Box width={10} alignItems="center" gap="xs">
-              {v.parts.map((fill, n) => (
-                <Box flexGrow={1} height={height} backgroundColor={track}>
-                  <Box
-                    key={`part-${n}`}
-                    width={`${fill}%`}
-                    height={height}
-                    backgroundColor={v.tone ?? 'claude'}
-                  />
+      <Box flexDirection="column" rowGap="xs">
+        <Box key="row" alignItems="center" flexWrap="wrap" columnGap="lg">
+          <Box
+            key="cache"
+            flexGrow={1}
+            flexShrink={1}
+            minWidth={0}
+            alignItems="center"
+            flexWrap="wrap"
+            columnGap="sm"
+          >
+            <Box
+              key="head"
+              flexGrow={stretch}
+              flexShrink={1}
+              minWidth={0}
+              alignItems="center"
+              gap="sm"
+            >
+              <Box key="time" flexShrink={0}>
+                {/* Digits of one width: the row does not twitch as the seconds change. */}
+                <Text
+                  bold
+                  tabular
+                  size={SIZE}
+                  color={v.isCold ? 'inactive' : undefined}
+                >
+                  {v.time}
+                </Text>
+              </Box>
+              <Box
+                key="bar"
+                width={barWidth}
+                flexGrow={stretch}
+                flexShrink={1}
+                minWidth={0}
+                alignItems="center"
+                gap="xs"
+              >
+                {v.parts.map((fill, n) => (
+                  <Box key={`track-${n}`} flexGrow={1} height={height} backgroundColor={track}>
+                    <Box
+                      key={`part-${n}`}
+                      width={`${fill}%`}
+                      height={height}
+                      backgroundColor={BLUE}
+                    />
+                  </Box>
+                ))}
+              </Box>
+              {(canWarm || canCompact) && (
+                <Box key="buttons" flexShrink={0} gap="xs">
+                  {canWarm && (
+                    <Button
+                      key="keep-warm"
+                      variant="secondary"
+                      label="Keep warm"
+                      onPress={() => keepWarm($)}
+                    />
+                  )}
+                  {canCompact && (
+                    <Button
+                      key="compact"
+                      variant="secondary"
+                      // A word as wide as `Compact`: nothing in the row moves between the two presses.
+                      label={isArmed ? 'Confirm?' : 'Compact'}
+                      onPress={() => compact($, isArmed)}
+                    />
+                  )}
                 </Box>
-              ))}
+              )}
+            </Box>
+            {v.note !== '' && (
+              <Text size={SIZE} color="inactive">
+                {v.note}
+              </Text>
+            )}
+          </Box>
+          <Box key="figures" alignItems="center" flexWrap="wrap" columnGap={apart}>
+            {figures}
+            <Box key="tail" flexShrink={0} alignItems="center" gap={apart}>
+              {last}
+              <Button
+                key="info"
+                plain
+                dimColor
+                label={'\u24D8'}
+                onPress={() => update($, info, was => !was)}
+              />
             </Box>
           </Box>
-          {v.note !== '' && <Text color={v.tone}>{v.note}</Text>}
         </Box>
-        {v.meters.map(m => (
-          <Box gap="xs">
-            <Text dimColor>{m.label}</Text>
-            <Text color={m.tone}>{m.value}</Text>
-            {m.reset !== '' && <Text dimColor>{m.reset}</Text>}
+        {isOpen && (
+          <Box key="note" flexDirection="column">
+            {NOTE.map(line => (
+              <Text size={SIZE} dimColor>
+                {line}
+              </Text>
+            ))}
+            <Link href={DOCS} label="Prompt caching - Anthropic docs" />
           </Box>
-        ))}
+        )}
       </Box>
     )
   })
