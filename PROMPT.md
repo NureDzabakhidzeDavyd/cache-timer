@@ -13,15 +13,15 @@ the engine's types disagree with this text, follow the types and tell me what yo
 ## Files
 
 - `.claude-plugin/plugin.json`: name `cache-timer`, version `0.1.0`, a one-line description,
-  `"types": "./types/index.d.ts"`
+  `"types": "./types/index.d.ts"`, `"engines": { "claude-code": ">=2.1.333" }`
 - `hooks/hooks.json`: `{ "modules": ["./register.tsx"] }`
 - `hooks/register.tsx`: the whole mod
 - `types/index.d.ts`: the state contract
 - `tests/cache-timer.test.ts`: the tests
 
 State under the plugin name `cache-timer`: `snap` (null at first), `armed` (false), `compacting` (false), `info` (false). `snap` is
-`{ now, cache, context, limits, isRecalled }`: the clock reading, then `promptCache` (null when absent), `context` and
-`rateLimits` from `$.session.usage()`, and whether they were recalled (see "A session opened again"). The contract may not import, so spell those shapes out in it.
+`{ now, cache, context, limits, isRecalled, causes?, miss? }`: the clock reading, then `promptCache` (null when absent), `context` and
+`rateLimits` from `$.session.usage()`, and whether they were recalled (see "A session opened again"); `causes` and `miss` are in "Why the cache missed". The contract may not import, so spell those shapes out in it.
 
 ## Reading the figures
 
@@ -50,6 +50,17 @@ The engine has no `promptCache` until such a session gets its first answer, so t
 - On `session.start`, after `refresh`: delete all but the last 200 of `$.store.keys()`.
 - A store that fails must never stop the countdown or the row.
 
+## Why the cache missed
+
+`promptCache.lastMissCauses` lists the causes of the latest miss and stays filled after it. `refresh` keeps it as
+`causes` and works out `miss` (`{ causes, tokens }`, tokens from `recacheTokens`) inside the state update, from the
+snap before:
+
+- A miss is new when there is a snap before and the list differs from its `causes`. Not new: `miss` stays as it was.
+- A new one is dropped (no `miss`) when the snap before was cold, when the list is empty or holds `ttl_expired_5m`,
+  `ttl_expired_1h` or `messages_rewritten`, or when the tokens are unknown or under 20000.
+- A `turn.start` hook clears `miss` when `e.agentId` is undefined, then returns `next(e)`.
+
 ## The row
 
 A `ui.render` hook on `{ component: 'AbovePrompt' }`. Return `next(e)` when `e.props.hasSurvey` is true, when
@@ -66,8 +77,11 @@ Texts, left to right:
 3. Buttons (next section), `variant="secondary"`. While `compacting` is true, neither shows, and a `dimColor` text
    `Compacting…` stands in their place as a direct child of Box head, also while `e.props.isWorking` is true.
 4. Note, colour `inactive`, only when there is one: `about to lapse` from 5:00 down in a `1h` cache, from
-   1:00 down in a `5m` one; when cold, `next message rewrites 298k tokens` from `recacheTokens`, and nothing if
-   that is unknown or 0.
+   1:00 down in a `5m` one; when cold, `next message rewrites 189k tokens` from `recacheTokens`, with `up to` before the
+   number (`rewrites up to 298k tokens`) in a `1h` cache from 200000 tokens on, and nothing if that is unknown or 0.
+   Otherwise, while there is a `miss`: `cache missed: tools changed, up to 182k tokens written again`, the causes joined
+   by a comma, each `_` a space, without `unknown` and `likely_server_side`; when nothing else is in the list,
+   `cache missed on Anthropic's side or for an unknown reason`.
 5. Figures, each a label with `dimColor` and a value: `ctx` with the context tokens (left out when unknown), then
    one per rate limit with its rounded percent, `7%`. The label is the kind with `five_hour` turned into `5h`,
    `seven_day` into `wk` and every `_` into a space: `5h`, `wk`, `wk opus`, `spend limit`. A value is coloured `warning` from 70 % and `error` from 90 %, by the
@@ -83,7 +97,7 @@ While `info` is true, these lines stand under the row, `dimColor`, followed by a
 
 ```text
 Claude caches this conversation for 5 min or 1 h after each request.
-Warm: the next message reads it at about a tenth of the input price. Cold: it is written again at 1.25-2x.
+Warm: the next message reads it at 2.5-10 % of the input price, depending on the model. Cold: it is written again at 1.25-2x.
 Keep warm restarts the clock with one small request. Compact shrinks what is cached.
 ```
 
@@ -128,7 +142,8 @@ warm, and the time left is at most a quarter of its lifetime
 | Outcome | Toast |
 | --- | --- |
 | answered, or reason `empty-reply` | `Cache kept warm: 186k tokens read` (`cache_read_input_tokens`) |
-| the same, but more cache tokens written than read | `Keep warm missed the cache: 186k tokens were written again` |
+| the same, but at least 10000 cache tokens written, and more than 10 % of read and written together | `Cache partly lost: 100k tokens read, 86k written again` |
+| the same, but more cache tokens written than read (this one first) | `Keep warm missed the cache: 186k tokens were written again` |
 | reason `nothing-to-fork` | `Nothing to keep warm yet` |
 | reason `api-error` with error `rate_limit` | `Keep warm hit the usage limit` |
 | any other reason | `Keep warm failed: <reason>` |
@@ -159,8 +174,8 @@ its own store. The only calls on `$` are `clock.after`, `clock.now`, `command.ru
 ## Check it
 
 1. Write tests with a mocked clock for: every state of the row, the edges 5:00, 15:00 and 1:15, the 70 % and 90 %
-   colours, each toast above, a double click on Compact, a reading that fails, a store that fails, and
-   a session opened again (warm, cold, compacted).
+   colours, each toast above, a double click on Compact, a reading that fails, a store that fails,
+   a session opened again (warm, cold, compacted), and a miss (new, told once, silent, unknown).
 2. Run `claude plugin validate ~/cache-timer` and `claude plugin test ~/cache-timer`. Fix the mod until both pass
    ("passed with warnings" is a pass: leave the notes about a README, licence, icon or author alone), show me the
    output, and check that the `calls:` line lists nothing beyond the calls above.

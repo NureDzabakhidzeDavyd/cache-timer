@@ -12,8 +12,8 @@ Add the folder to `~/.claude/settings.json`, then open a new session:
 
 ## Check
 
-The Desktop app has its own engine, usually newer than `claude` in the terminal. Check with both; on a Mac the
-Desktop one is:
+The mod needs Claude Code 2.1.333 or newer. The Desktop app has its own engine, usually newer than `claude` in the
+terminal: check with that one. On a Mac it is:
 
 ```bash
 CC="$HOME/Library/Application Support/Claude/claude-code-fixed/a/claude.app/Contents/MacOS/claude"

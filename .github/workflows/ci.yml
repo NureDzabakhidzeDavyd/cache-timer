@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # Nightly: a Claude Code release that breaks the mod shows within a day.
+  # GitHub emails the owner when a scheduled run fails, and turns the schedule
+  # off after 60 days without a commit (Actions tab, Enable workflow).
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: claude-code ${{ matrix.claude-code }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      # Red on latest alone is a Claude Code release, red on all is the change.
+      fail-fast: false
+      matrix:
+        # The newest, the last one the mod was looked at in, the oldest it says it needs.
+        claude-code: [latest, 2.1.358, 2.1.333]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm install -g @anthropic-ai/claude-code@${{ matrix.claude-code }}
+      - run: claude plugin validate .
+      - run: claude plugin test .

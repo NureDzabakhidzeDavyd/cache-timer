@@ -3,6 +3,7 @@ import type {
   EngineInterface,
   ModelForkResult,
   Register,
+  SessionPromptCache,
   Timer,
 } from 'claude-code'
 
@@ -23,6 +24,14 @@ const PING = 'Reply with the single word: ok'
 // the smaller number: below it a compaction saves next to nothing.
 const BIG = 200_000
 const BIG_COLD = 20_000
+// From this size on Claude Code may have a summary ready for a cold conversation
+// (`idleCompaction`, 1 hour cache): the next message then writes less than all of it.
+const SUMMED = 200_000
+// A miss of fewer tokens is not worth a note.
+const BIG_MISS = 20_000
+// A Keep warm that wrote at least this, and over 10 % of all it handled, lost
+// part of the cache; less is only the newest answer.
+const PART_LOST = 10_000
 // How long an armed Compact waits for its second press.
 const ARMED_FOR = 5000
 // A confirming press counts only this long after the press that armed, so a
@@ -35,7 +44,7 @@ const KEPT = 200
 // What the row means, for whoever presses the glyph at its end.
 const NOTE = [
   'Claude caches this conversation for 5 min or 1 h after each request.',
-  'Warm: the next message reads it at about a tenth of the input price. Cold: it is written again at 1.25-2x.',
+  'Warm: the next message reads it at 2.5-10 % of the input price, depending on the model. Cold: it is written again at 1.25-2x.',
   'Keep warm restarts the clock with one small request. Compact shrinks what is cached.',
 ]
 const DOCS = 'https://platform.claude.com/docs/en/build-with-claude/prompt-caching'
@@ -108,6 +117,34 @@ async function prune($: EngineInterface): Promise<void> {
   }
 }
 
+// The miss to tell of. The engine's list stays filled after a miss, so a new one
+// shows as another list; the same causes twice in a row cannot be told apart.
+function missed(was: Snap | null, live: SessionPromptCache | undefined): Snap['miss'] {
+  const causes = live?.lastMissCauses ?? []
+
+  if (was === null || causes.join() === (was.causes ?? []).join()) {
+    return was?.miss
+  }
+
+  // The row already said `cold` (the engine names a change before an expiry, so the
+  // list alone does not tell), or the conversation was compacted: no surprise.
+  const isForetold =
+    msLeft(was) <= 0 ||
+    causes.some(c => c.startsWith('ttl_expired') || c === 'messages_rewritten')
+  const size = live?.recacheTokens ?? 0
+
+  return causes.length === 0 || isForetold || size < BIG_MISS ? undefined : { causes, tokens: size }
+}
+
+function missNote({ causes, tokens: size }: NonNullable<Snap['miss']>): string {
+  const known = causes.filter(c => c !== 'unknown' && c !== 'likely_server_side')
+
+  // `tools_changed` reads `tools changed`. Up to: some changes leave the start of the cache whole.
+  return known.length > 0
+    ? `cache missed: ${known.join(', ').replaceAll('_', ' ')}, up to ${tokens(size)} tokens written again`
+    : "cache missed on Anthropic's side or for an unknown reason"
+}
+
 // Reads the engine's figures, stores them (the write redraws the row) and
 // arms the next reading for the moment the shown time changes. Returns what
 // it read, null when the reading failed.
@@ -135,10 +172,10 @@ async function refresh($: EngineInterface): Promise<Snap | null> {
       context: usage.context,
       limits: usage.rateLimits,
       isRecalled: last !== null,
+      causes: live?.lastMissCauses,
     }
-    await update($, snap, () => next)
+    await update($, snap, was => ({ ...next, miss: missed(was, live) }))
     seen = next
-
 
     const left = msLeft(next)
 
@@ -166,9 +203,13 @@ function warmed(r: ModelForkResult): string {
   if (r.isAnswered || r.reason === 'empty-reply') {
     const { cache_read_input_tokens: read, cache_creation_input_tokens: written } = r.usage
 
-    // A hit writes only the few tokens of the request itself.
-    return written > read
-      ? `Keep warm missed the cache: ${tokens(written)} tokens were written again`
+    if (written > read) {
+      return `Keep warm missed the cache: ${tokens(written)} tokens were written again`
+    }
+
+    // A hit writes the request itself and the last answer.
+    return written >= PART_LOST && written > (read + written) / 10
+      ? `Cache partly lost: ${tokens(read)} tokens read, ${tokens(written)} written again`
       : `Cache kept warm: ${tokens(read)} tokens read`
   }
 
@@ -363,11 +404,13 @@ function view(s: Snap): View | null {
     canWarm: !isCold && !s.isRecalled && left <= (count * part) / 4,
     note: isCold
       ? rewrite
-        ? `next message rewrites ${tokens(rewrite)} tokens`
+        ? `next message rewrites ${s.cache.ttl === '1h' && rewrite >= SUMMED ? 'up to ' : ''}${tokens(rewrite)} tokens`
         : ''
       : isLapsing
         ? 'about to lapse'
-        : '',
+        : s.miss
+          ? missNote(s.miss)
+          : '',
     meters,
   }
 }
@@ -380,6 +423,15 @@ export const register: Register = on => {
     await update($, compacting, () => isCompacting)
     await refresh($)
     await prune($).catch(() => {})
+
+    return next(e)
+  })
+
+  // A new turn of the conversation: the last one's miss has been told.
+  on('turn.start', async ($, e, next) => {
+    if (e.agentId === undefined) {
+      await update($, snap, was => was && { ...was, miss: undefined })
+    }
 
     return next(e)
   })

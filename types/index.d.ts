@@ -10,6 +10,10 @@ export type Snap = {
   limits: { kind: string; percentUsed: number; resetsAt?: string }[]
   /** The cache is from the last time this session was open. */
   isRecalled: boolean
+  /** The engine's causes of the latest miss, as last read: they stay after the miss. */
+  causes?: string[]
+  /** A miss the row did not foretell, until the next turn starts. */
+  miss?: { causes: string[]; tokens: number }
 }
 
 declare module 'claude-code' {

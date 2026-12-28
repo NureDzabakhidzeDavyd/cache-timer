@@ -56,6 +56,7 @@ async function start(
   on('session.id', () => ({ value: 's1' }))
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
   on('session.measure', (_$, e) => ({ changed: e.changed }))
+  on('turn.start', (_$, e) => ({ turnId: e.turnId }))
   on('session.usage', () => ({
     value: {
       startedAt: START,
@@ -563,7 +564,7 @@ test('Keep warm that missed the cache or hit the usage limit says so', async ($,
   await ui.press({ key: 'keep-warm' })
   reply = { isAnswered: false, reason: 'api-error', status: 529, error: 'overloaded', usage: NO_TOKENS }
   await ui.press({ key: 'keep-warm' })
-  // Most of it read, the newest part written: still a hit.
+  // Most of it read, over a tenth written: said, not passed off as a hit.
   reply = {
     ...HIT,
     usage: { ...HIT.usage, cache_read_input_tokens: 150_000, cache_creation_input_tokens: 36_000 },
@@ -576,7 +577,7 @@ test('Keep warm that missed the cache or hit the usage limit says so', async ($,
     'Keep warm missed the cache: 186k tokens were written again',
     'Keep warm hit the usage limit',
     'Keep warm failed: api-error',
-    'Cache kept warm: 150k tokens read',
+    'Cache partly lost: 150k tokens read, 36k written again',
     'Cache kept warm: 186k tokens read',
   ])
   await ui.unmount()
@@ -661,7 +662,7 @@ test('the info note: a press on the glyph opens it under the row, another closes
   await start($, on, { promptCache: warm('1h', 30 * MINUTE) })
   const note = [
     /^Claude caches this conversation for 5 min or 1 h after each request\.$/,
-    /^Warm: the next message reads it at about a tenth of the input price\. Cold: it is written again at 1\.25-2x\.$/,
+    /^Warm: the next message reads it at 2\.5-10 % of the input price, depending on the model\. Cold: it is written again at 1\.25-2x\.$/,
     /^Keep warm restarts the clock with one small request\. Compact shrinks what is cached\.$/,
   ]
 
@@ -1115,5 +1116,166 @@ test('a session opened again and compacted: the kept figures are not of it any m
   live = { promptCache: undefined }
   await clock.advance(MINUTE)
   expect(await ui.find({ type: 'Text', text: /^1\dm$/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('cold and large on the 1 hour cache: up to, since a summary may be ready', async ($, on) => {
+  let cache: Figures['promptCache']
+  await start($, on, () => ({ promptCache: cache }))
+
+  for (const [ttl, size, note] of [
+    ['1h', 286_000, 'next message rewrites up to 286k tokens'],
+    ['1h', 200_000, 'next message rewrites up to 200k tokens'],
+    ['1h', 199_000, 'next message rewrites 199k tokens'],
+    ['5m', 286_000, 'next message rewrites 286k tokens'],
+    ['1h', undefined, undefined],
+  ] as const) {
+    cache = { isWarm: false, ttl, recacheTokens: size }
+    await $.session.measure(TURN_ENDED)
+    const ui = await $.ui.mount(BAND)
+    expect((await ui.find({ type: 'Text', text: /rewrites/ }))?.text).toBe(note)
+    await ui.unmount()
+  }
+})
+
+test('Keep warm: a part-lost cache is told from a kept one', async ($, on) => {
+  let usage = HIT.usage
+  const seen = pressable(on, () => ({ ...HIT, usage }))
+  await start($, on, { promptCache: warm('1h', 4 * MINUTE + 42 * SECOND) })
+  const ui = await $.ui.mount(BAND)
+
+  const cases = [
+    [186_000, 0, 'Cache kept warm: 186k tokens read'],
+    [180_000, 6_000, 'Cache kept warm: 180k tokens read'],
+    // A small chat: the last answer is always new.
+    [12_000, 3_000, 'Cache kept warm: 12k tokens read'],
+    [50_000, 9_999, 'Cache kept warm: 50k tokens read'],
+    [50_000, 10_000, 'Cache partly lost: 50k tokens read, 10k written again'],
+    // A tenth of all is still kept, a token more is not.
+    [180_000, 20_000, 'Cache kept warm: 180k tokens read'],
+    [180_000, 20_001, 'Cache partly lost: 180k tokens read, 20k written again'],
+    [100_000, 86_000, 'Cache partly lost: 100k tokens read, 86k written again'],
+    [90_000, 96_000, 'Keep warm missed the cache: 96k tokens were written again'],
+    [0, 186_000, 'Keep warm missed the cache: 186k tokens were written again'],
+  ] as const
+
+  for (const [read, written] of cases) {
+    usage = { ...usage, cache_read_input_tokens: read, cache_creation_input_tokens: written }
+    await ui.press({ key: 'keep-warm' })
+  }
+  expect(seen.toasts).toEqual(cases.map(c => c[2]))
+  await ui.unmount()
+})
+
+type Causes = NonNullable<NonNullable<Figures['promptCache']>['lastMissCauses']>
+// A turn that ended warm, the engine's list of the latest miss as it stands then.
+const after = (lastMissCauses?: Causes, recacheTokens = 182_000) =>
+  ({ promptCache: { ...warm('1h', 58 * MINUTE), lastMissCauses, recacheTokens } }) satisfies Figures
+
+test('a miss the row did not foretell: why, until the next turn starts', async ($, on) => {
+  let figures: Figures = after()
+  await start($, on, () => figures)
+  const ui = await $.ui.mount(BAND)
+  const note = async () => (await ui.find({ type: 'Text', text: /cache missed/ }))?.text
+  const turn = async (agentId?: string) => {
+    await $.turn.start({ text: '', turnId: 't', ...(agentId && { agentId }) })
+  }
+
+  expect(await note()).toBeUndefined()
+  figures = after(['tools_changed'])
+  await $.session.measure(TURN_ENDED)
+  expect(await note()).toBe('cache missed: tools changed, up to 182k tokens written again')
+  expect((await ui.find({ type: 'Text', text: /cache missed/ }))?.props).toMatchObject({
+    color: 'inactive',
+    size: 'footnote',
+  })
+
+  // A second reading of the same turn, and a subagent's turn, leave it.
+  await $.session.measure(TURN_ENDED)
+  await turn('agent-1')
+  expect(await note()).toBeDefined()
+
+  // The next turn clears it; the engine's list stays filled and is not told again.
+  await turn()
+  expect(await note()).toBeUndefined()
+  await $.session.measure(TURN_ENDED)
+  expect(await note()).toBeUndefined()
+
+  // Two causes: both named.
+  figures = after(['model_changed', 'system_prompt_changed'])
+  await $.session.measure(TURN_ENDED)
+  expect(await note()).toBe(
+    'cache missed: model changed, system prompt changed, up to 182k tokens written again',
+  )
+
+  // A later miss takes its place, a foretold one takes it away.
+  figures = after(['ttl_expired_1h'])
+  await $.session.measure(TURN_ENDED)
+  expect(await note()).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a miss over a cache the row called cold is no news, whatever the cause', async ($, on) => {
+  let figures: Figures = after(['tools_changed'])
+  await start($, on, () => figures)
+  const ui = await $.ui.mount(BAND)
+  const note = async () => (await ui.find({ type: 'Text', text: /cache missed/ }))?.text
+  const read = async (next: Figures) => {
+    figures = next
+    await $.session.measure(TURN_ENDED)
+  }
+  const cold = (lastMissCauses: Causes): Figures => ({
+    promptCache: { ...COLD, lastMissCauses, recacheTokens: 182_000 },
+  })
+
+  // Already there at the first reading (the mod was loaded late): not known to be new.
+  expect(await note()).toBeUndefined()
+
+  // Cold, then warm again: the list as it was, or with a change made over the pause.
+  await read(cold(['tools_changed']))
+  expect(await ui.find({ type: 'Text', text: /^next message rewrites 182k tokens$/ })).toBeDefined()
+  await read(after(['tools_changed']))
+  expect(await note()).toBeUndefined()
+  await read(cold(['tools_changed']))
+  await read(after(['model_changed']))
+  expect(await note()).toBeUndefined()
+
+  // Warm since: a new miss is news again. About to lapse is said in its place.
+  await read(after(['effort_changed']))
+  expect(await note()).toBeDefined()
+  figures = { promptCache: { ...after(['effort_changed']).promptCache, ...warm('1h', 4 * MINUTE) } }
+  await $.session.measure(TURN_ENDED)
+  expect(await ui.find({ type: 'Text', text: /^about to lapse$/ })).toBeDefined()
+  expect(await note()).toBeUndefined()
+
+  // The conversation is gone (`/clear`): the row goes, nothing fails.
+  await read({})
+  expect(await ui.find({ type: 'Text', text: /^empty band$/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a miss: which causes are silent and how the unknown ones read', async ($, on) => {
+  let figures: Figures = after()
+  await start($, on, () => figures)
+  const ui = await $.ui.mount(BAND)
+  const vague = "cache missed on Anthropic's side or for an unknown reason"
+
+  for (const [causes, size, text] of [
+    [['ttl_expired_5m'], 182_000, undefined],
+    [['ttl_expired_1h', 'tools_changed'], 182_000, undefined],
+    [['messages_rewritten'], 182_000, undefined],
+    [['tools_changed'], 19_999, undefined],
+    [['tools_changed'], undefined, undefined],
+    [['effort_changed'], 20_000, 'cache missed: effort changed, up to 20k tokens written again'],
+    [['unknown'], 182_000, vague],
+    [['likely_server_side'], 182_000, vague],
+    [['unknown', 'tools_changed'], 182_000, 'cache missed: tools changed, up to 182k tokens written again'],
+  ] as [Causes, number | undefined, string | undefined][]) {
+    figures = after()
+    await $.session.measure(TURN_ENDED)
+    figures = { promptCache: { ...after(causes).promptCache, recacheTokens: size } }
+    await $.session.measure(TURN_ENDED)
+    expect((await ui.find({ type: 'Text', text: /cache missed/ }))?.text).toBe(text)
+  }
   await ui.unmount()
 })

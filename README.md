@@ -3,14 +3,17 @@
 A Claude Code mod: one quiet row above the prompt that shows how long your prompt cache stays warm, what a cold
 message will cost, and how full the context and the rate limits are.
 
-<img src="docs/lapsing.png" width="780" alt="About to lapse, light theme: 4:29, part of the first bar part left, the Keep warm button and the note 'about to lapse'">
-<img src="docs/cold.png" width="780" alt="Cold, dark theme: an empty bar, the Compact button and the note 'next message rewrites 189k tokens'">
+![About to lapse, light theme: 4:29, part of the first bar part left, the Keep warm button and the note 'about to lapse'](docs/lapsing.png)
+
+![Cold, dark theme: an empty bar, the Compact button and the note 'next message rewrites 189k tokens'](docs/cold.png)
 
 **Why:** Claude caches the conversation for 5 minutes or 1 hour after each request. While the cache is warm, your
-next message reads it at a tenth of the input price. Once it is cold, the same message writes it all again at
+next message reads it at 2.5-10 % of the input price, depending on the model. Once it is cold, the same message writes it all again at
 1.25-2x. The row shows that before you pay for it.
 
 ## Install
+
+Needs Claude Code 2.1.333 or newer: older versions install the mod but show no row.
 
 **Desktop app:** **+** next to the prompt box → **Plugins** → **Add marketplace** →
 `NureDzabakhidzeDavyd/cache-timer` → **Add plugin**.
@@ -33,12 +36,13 @@ Rather not run someone else's code? Paste [PROMPT.md](PROMPT.md) into Claude Cod
 | Blue bar | The same time, 10 minutes a part (1 minute for the 5 minute cache) |
 | `about to lapse` | The last 5 minutes (the last minute of a 5 minute cache) |
 | `next message rewrites 189k tokens` | The cache is cold: what the next message writes again |
+| `cache missed: tools changed, ...` | The last message wrote the cache again although it was warm, and why |
 | `ctx` `5h` `wk` | Context size, 5 hour limit, weekly limit; coloured from 70 % and 90 % |
 | ⓘ | A short explanation and a link to Anthropic's docs |
 
 | Button | When it shows | What it does | What it costs |
 | --- | --- | --- | --- |
-| **Keep warm** | Last 15 minutes of an hour, last 1:15 of 5 minutes | Restarts the clock with one tiny request | About 0.1x the input price of the context |
+| **Keep warm** | Last 15 minutes of an hour, last 1:15 of 5 minutes | Restarts the clock with one tiny request | 2.5-10 % of the input price of the context, depending on the model |
 | **Compact** | The context is 200k or more, or 20k or more once the cache is cold | Runs `/compact`; press twice to confirm | The same as typing `/compact` |
 
 On a subscription the cost counts against your limits instead of money.
