@@ -846,7 +846,8 @@ test('Compact: the first press asks, the second within five seconds compacts, on
   await ui.press({ key: 'compact' })
   // The command runs from a timer, once the press itself has returned.
   expect(seen.compacts).toBe(0)
-  expect((await ui.find({ key: 'compact' }))?.props.label).toBe('Compact')
+  expect(await ui.find({ key: 'compact' })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /^Compacting…$/ })).toBeDefined()
   await ui.unmount()
   await clock.advance(1)
   expect(seen.compacts).toBe(1)
@@ -857,6 +858,7 @@ test('Compact: the first press asks, the second within five seconds compacts, on
   expect(await after.find({ type: 'Text', text: /^59m$/ })).toBeDefined()
   expect(await after.find({ type: 'Text', text: /^ctx$/ })).toBeUndefined()
   expect(await after.find({ key: 'compact' })).toBeUndefined()
+  expect(await after.find({ type: 'Text', text: /Compacting/ })).toBeUndefined()
   await after.unmount()
 })
 
@@ -891,27 +893,40 @@ test('Compact confirmed twice at once, or pressed while it runs: still one /comp
   await ui.press({ key: 'compact' })
   await clock.advance(500)
   // Both presses land on the armed button before it is drawn again.
-  await Promise.all([ui.press({ key: 'compact' }), ui.press({ key: 'compact' })])
+  // Nor does Keep warm, pressed on that same draw, send its request over a
+  // conversation about to be replaced.
+  await Promise.all([
+    ui.press({ key: 'compact' }),
+    ui.press({ key: 'compact' }),
+    ui.press({ key: 'keep-warm' }),
+  ])
+  expect(seen.forks).toBe(0)
   await ui.unmount()
   await clock.advance(1)
   expect(seen.compacts).toBe(1)
 
-  // Queued or running: the button does nothing, it does not even arm.
-  const during = await $.ui.mount(BAND)
-  // Nor does Keep warm send its request over a conversation about to be replaced.
-  await during.press({ key: 'keep-warm' })
-  expect(seen.forks).toBe(0)
-  await during.press({ key: 'compact' })
-  expect((await during.find({ key: 'compact' }))?.props.label).toBe('Compact')
-  await during.press({ key: 'compact' })
-  await during.unmount()
+  // Running, for as long as it takes: the text stands where the buttons were,
+  // also where the engine counts the compaction as work.
+  await clock.advance(20 * SECOND)
+  // A session start that is not a reload: the run is still on.
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  for (const site of [BAND, WORKING]) {
+    const during = await $.ui.mount(site)
+    expect(await during.find({ type: 'Text', text: /^Compacting…$/ })).toBeDefined()
+    expect(await during.find({ key: 'compact' })).toBeUndefined()
+    expect(await during.find({ key: 'keep-warm' })).toBeUndefined()
+    await expectSmall(during)
+    await during.unmount()
+  }
   await clock.advance(1)
   expect(seen.compacts).toBe(1)
 
   // Done: a press asks again.
   finish()
   await toasted
+  await clock.advance(1)
   const after = await $.ui.mount(BAND)
+  expect(await after.find({ type: 'Text', text: /Compacting/ })).toBeUndefined()
   await after.press({ key: 'compact' })
   expect((await after.find({ key: 'compact' }))?.props.label).toBe('Confirm?')
   await after.unmount()

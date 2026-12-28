@@ -17,14 +17,14 @@ sent; reading the cache restarts its lifetime. A message says how it went:
 | `Keep warm hit the usage limit` | You are out of usage |
 | `Keep warm failed: ...` | Anything else, with the reason |
 
-It does nothing while a compaction is waiting or running.
+It is hidden while a compaction runs.
 
 ## Compact
 
 Shows only while Claude is not working, from 200k tokens of context, or from 20k once the cache is cold. A compaction
 cannot be undone, so the first press asks (`Confirm?`, for 5
 seconds) and the second runs `/compact`. A double click does not count as two presses: the second one is accepted
-after half a second.
+after half a second. While it runs, `Compacting…` stands in the buttons' place.
 
 ## Rate limits
 

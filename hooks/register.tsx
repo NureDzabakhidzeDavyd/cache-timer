@@ -60,6 +60,9 @@ const snap = atom({ plugin: 'cache-timer', key: 'snap' } as const, null)
 
 // True between the two presses of Compact.
 const armed = atom({ plugin: 'cache-timer', key: 'armed' } as const, false)
+// True from the confirming press until the compacted conversation's figures are in:
+// the row says so in the buttons' place.
+const compacting = atom({ plugin: 'cache-timer', key: 'compacting' } as const, false)
 // True while the note is open under the row.
 const info = atom({ plugin: 'cache-timer', key: 'info' } as const, false)
 
@@ -231,8 +234,10 @@ async function runCompact($: EngineInterface): Promise<void> {
   }
 
   $.ui.toast(said)
-  // No `session.measure` follows a compaction: read the figures here.
+  // No `session.measure` follows a compaction: read the figures here. Only then
+  // may a button show again, or it would flash over the old ones.
   await refresh($)
+  await update($, compacting, () => false)
 }
 
 // A compaction cannot be undone, so the first press only asks: the button
@@ -254,6 +259,8 @@ async function compact($: EngineInterface, isArmed: boolean): Promise<void> {
     // From a timer, not from the press itself: `$.command.run` rejects inside
     // a hook the engine is waiting on.
     $.clock.after(0, () => void runCompact($))
+    // Before `armed` below: the button goes straight from `Confirm?` to the text.
+    await update($, compacting, () => true)
   } else {
     disarm = $.clock.after(ARMED_FOR, () => void update($, armed, () => false))
     isTooSoon = true
@@ -369,6 +376,8 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     // A reload keeps the state and drops the timer that would disarm it.
     await update($, armed, () => false)
+    // Likewise a run cut off by the reload would never clear its text.
+    await update($, compacting, () => isCompacting)
     await refresh($)
     await prune($).catch(() => {})
 
@@ -393,13 +402,14 @@ export const register: Register = on => {
     const { Box, Button, Link, Text } = $.ui.resolve(e)
     const isArmed = await read($, armed)
     const isOpen = await read($, info)
+    const isRunning = await read($, compacting)
     const ctx = s?.context.tokens ?? 0
     // A button shows only where its press is worth it: never while a turn runs
     // (the turn itself keeps the cache warm, and a compaction would wait for
     // it), Keep warm only in the last quarter of the cache's lifetime - earlier
     // a press buys little, once cold it would write the whole conversation again.
-    const canWarm = !e.props.isWorking && v.canWarm
-    const canCompact = !e.props.isWorking && ctx >= (v.isCold ? BIG_COLD : BIG)
+    const canWarm = !e.props.isWorking && !isRunning && v.canWarm
+    const canCompact = !e.props.isWorking && !isRunning && ctx >= (v.isCold ? BIG_COLD : BIG)
     // A part of the bar is a coloured Box inside a track: a hairline in the
     // apps, a row of cells in the terminal.
     const isTerminal = e.surface === 'terminal'
@@ -489,6 +499,11 @@ export const register: Register = on => {
                   </Box>
                 ))}
               </Box>
+              {isRunning && (
+                <Text key="compacting" size={SIZE} dimColor>
+                  Compacting…
+                </Text>
+              )}
               {(canWarm || canCompact) && (
                 <Box key="buttons" flexShrink={0} gap="xs">
                   {canWarm && (

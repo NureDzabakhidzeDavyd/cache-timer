@@ -19,7 +19,7 @@ the engine's types disagree with this text, follow the types and tell me what yo
 - `types/index.d.ts`: the state contract
 - `tests/cache-timer.test.ts`: the tests
 
-State under the plugin name `cache-timer`: `snap` (null at first), `armed` (false), `info` (false). `snap` is
+State under the plugin name `cache-timer`: `snap` (null at first), `armed` (false), `compacting` (false), `info` (false). `snap` is
 `{ now, cache, context, limits, isRecalled }`: the clock reading, then `promptCache` (null when absent), `context` and
 `rateLimits` from `$.session.usage()`, and whether they were recalled (see "A session opened again"). The contract may not import, so spell those shapes out in it.
 
@@ -32,7 +32,8 @@ timer with `$.clock.after`, cancelling the one before it. It returns the snap, o
   missing. Cold means 0 left.
 - Next reading: `left % 1000 + 50` ms when 5 minutes or less are left, `left % 60000 + 50` ms when more, 60 s when
   cold or when the reading failed. A failed reading keeps the last figures and never stops the timer.
-- Run it on `session.start` (which also sets `armed` to false), on `session.measure`, and after each button's
+- Run it on `session.start` (which also sets `armed` to false, and `compacting` to whether a run is really on: a reload
+  loses it), on `session.measure`, and after each button's
   work. Both hooks then return `next(e)`.
 
 ## A session opened again
@@ -62,7 +63,8 @@ Texts, left to right:
    to `(left - i * part) / part`, as a whole percent from 0 to 100, so it burns down from the right. The fill is
    `#4a9ff5` in every state. The track is `promptBorder`, height 0.2; on the `terminal` surface
    `userMessageBackground`, height 1.
-3. Buttons (next section), `variant="secondary"`.
+3. Buttons (next section), `variant="secondary"`. While `compacting` is true, neither shows, and a `dimColor` text
+   `Compacting…` stands in their place as a direct child of Box head, also while `e.props.isWorking` is true.
 4. Note, colour `inactive`, only when there is one: `about to lapse` from 5:00 down in a `1h` cache, from
    1:00 down in a `5m` one; when cold, `next message rewrites 298k tokens` from `recacheTokens`, and nothing if
    that is unknown or 0.
@@ -141,11 +143,11 @@ cold; not when the context size is unknown. A compaction cannot be undone, so it
 - For 500 ms after that press, and while a compaction is queued or running, a press does nothing. Decide this from
   module variables before the first `await`, because both presses of a double click can come from one draw. Time
   the 500 ms with a flag that `$.clock.after` clears.
-- Second press: clears `armed`, cancels the disarm timer and runs `$.command.run({ command: 'compact' })` once,
+- Second press: sets `compacting`, clears `armed`, cancels the disarm timer and runs `$.command.run({ command: 'compact' })` once,
   from `$.clock.after(0, ...)`. It rejects when called straight from the press, and `$.session.compact()` is
   refused in the Desktop app.
 - Then a toast, and `refresh`: `Conversation compacted`; `Compact: <text>` when the command returned text;
-  `Could not compact: <message>` when it threw.
+  `Could not compact: <message>` when it threw. After that `refresh`, clear `compacting`.
 
 ## Limits
 
