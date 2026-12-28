@@ -46,10 +46,9 @@ cold. Only the figures use signal colours: warning from 70 %, error from 90 %. T
 than the app's own.
 
 In the apps the bar takes the room the row has free and gives way first when there is less. In a narrow
-column (a side panel, a phone) the figures move under the cache as one group, and two buttons that do not fit beside the bar go under
-it. In the terminal the bar is 18
-cells. Before the first reply of a conversation there is nothing to show, and the mod
-draws nothing.
+column (a side panel, a phone) the figures move under the cache as one group, and two buttons that do not fit
+beside the bar go under it. In the terminal the bar is 18 cells. Before the first reply of a conversation
+there is nothing to show, and the mod draws nothing.
 
 ## What it does and does not do
 
@@ -76,6 +75,16 @@ calls: $.clock.after, $.clock.now, $.command.run, $.model.fork, $.session.usage,
 
 `$.model.fork` is Keep warm; `$.command.run` runs `/compact` and no other command. The mod never keeps the
 cache warm by itself, and its only notifications are the toasts after a press.
+
+## Get it
+
+Two ways to the same row:
+
+- **Load this copy**: clone the repository and follow the next section.
+- **Build your own**: if you would rather not run someone else's code, paste the whole of [PROMPT.md](PROMPT.md)
+  into a new Claude Code session. It describes the files, the row, both buttons and the tests, and Claude writes
+  the mod on your machine. The code will differ from this one; the behaviour should not. It asks before it
+  switches the mod on.
 
 ## Load it
 
