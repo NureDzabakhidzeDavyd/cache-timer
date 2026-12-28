@@ -21,14 +21,15 @@ It does nothing while a compaction is waiting or running.
 
 ## Compact
 
-Shows only while Claude is not working. A compaction cannot be undone, so the first press asks (`Confirm?`, for 5
+Shows only while Claude is not working, from 200k tokens of context, or from 20k once the cache is cold. A compaction
+cannot be undone, so the first press asks (`Confirm?`, for 5
 seconds) and the second runs `/compact`. A double click does not count as two presses: the second one is accepted
 after half a second.
 
 ## Rate limits
 
 A limit shows when it resets (`2h05m`) only from 70 % up. A limit whose window has already reset is hidden until the
-next reply.
+next reply. A model's own weekly limit reads `wk opus`.
 
 ## A session opened again
 
@@ -54,6 +55,8 @@ compaction the row is hidden until the next reply.
   changed since.
 - After a message warms a cold cache again, the row can say `cold` for up to a minute.
 - After a compaction `ctx` is hidden until the next reply.
+- On older versions (2.1.322) all mods share one row above the prompt, so this one can hide another mod's. On 2.1.358
+  each mod has its own.
 - The look is tuned for the Desktop app. The terminal draws the same row, less polished.
 - Mods are early access and can break with a Claude Code release. Tested on 2.1.322 and 2.1.358.
 

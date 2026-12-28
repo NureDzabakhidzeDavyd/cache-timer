@@ -286,6 +286,7 @@ test('figures: context in tokens, each limit as its share; a reset time only whe
         percentUsed: 12.4,
         resetsAt: new Date(START + 2 * HOUR + 5 * MINUTE).toISOString(),
       },
+      { kind: 'spend_limit', percentUsed: 3 },
     ],
   })
   const ui = await $.ui.mount(BAND)
@@ -298,8 +299,9 @@ test('figures: context in tokens, each limit as its share; a reset time only whe
   expect(await ui.find({ type: 'Text', text: /^wk$/ })).toBeDefined()
   expect((await ui.find({ type: 'Text', text: /^92%$/ }))?.props.color).toBe('error')
   expect(await ui.find({ type: 'Text', text: /^4d16h$/ })).toBeDefined()
-  // A window the mod has no short name for keeps the engine's.
-  expect(await ui.find({ type: 'Text', text: /^seven_day_fable$/ })).toBeDefined()
+  // A model's own week, and any window the mod does not know, read as words.
+  expect(await ui.find({ type: 'Text', text: /^wk fable$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^spend limit$/ })).toBeDefined()
   await expectPlain(ui, /^12%$/)
   // Far from its limit: no reset time, and never the context's percent.
   expect(await ui.find({ type: 'Text', text: /^2h05m$|^21%$/ })).toBeUndefined()
@@ -340,6 +342,22 @@ test('a context window close to full is coloured like a limit', async ($, on) =>
 
   expect((await ui.find({ type: 'Text', text: /^950k$/ }))?.props.color).toBe('error')
   await ui.unmount()
+})
+
+test('token counts: thousands up to a million, then millions', async ($, on) => {
+  let size = 999_499
+  await start($, on, () => ({
+    promptCache: warm('1h', 52 * MINUTE),
+    context: { tokens: size, window: 2_000_000 },
+  }))
+
+  for (const [n, text] of [[999_499, /^999k$/], [999_500, /^1\.0M$/], [1_240_000, /^1\.2M$/]] as const) {
+    size = n
+    await $.session.measure(TURN_ENDED)
+    const ui = await $.ui.mount(BAND)
+    expect(await ui.find({ type: 'Text', text })).toBeDefined()
+    await ui.unmount()
+  }
 })
 
 test('the bar: six parts of ten minutes, burning down from the right', async ($, on) => {
@@ -753,14 +771,24 @@ function compactable(on: On, reply: () => CommandRunResult) {
   return seen
 }
 
-test('Compact: offered when cold or from 200k tokens, never while Claude works', async ($, on) => {
+test('Compact: offered from 200k tokens, from 20k when cold, never while Claude works', async ($, on) => {
   let figures: Figures = { promptCache: warm('1h', 30 * MINUTE), context: holding(199_999) }
   await start($, on, () => figures)
   const quiet = await $.ui.mount(BAND)
   expect(await quiet.find({ key: 'compact' })).toBeUndefined()
   await quiet.unmount()
 
-  figures = { promptCache: COLD, context: holding(1_000) }
+  // Too little to be worth it, or nothing known: just opened, just compacted.
+  for (const context of [holding(19_999), undefined]) {
+    figures = context ? { promptCache: COLD, context } : { promptCache: COLD }
+    await $.session.measure(TURN_ENDED)
+    const small = await $.ui.mount(BAND)
+    expect(await small.find({ type: 'Text', text: /^cold$/ })).toBeDefined()
+    expect(await small.find({ key: 'compact' })).toBeUndefined()
+    await small.unmount()
+  }
+
+  figures = { promptCache: COLD, context: holding(20_000) }
   await $.session.measure(TURN_ENDED)
   const cold = await $.ui.mount(BAND)
   expect((await cold.find({ key: 'compact' }))?.props).toMatchObject({
@@ -887,17 +915,6 @@ test('Compact confirmed twice at once, or pressed while it runs: still one /comp
   await after.press({ key: 'compact' })
   expect((await after.find({ key: 'compact' }))?.props.label).toBe('Confirm?')
   await after.unmount()
-})
-
-test('Compact with no size known asks all the same', async ($, on) => {
-  compactable(on, () => ({}))
-  // Cold an hour after a compaction: the engine has had no request to size.
-  await start($, on, { promptCache: COLD })
-  const ui = await $.ui.mount(BAND)
-
-  await ui.press({ key: 'compact' })
-  expect((await ui.find({ key: 'compact' }))?.props.label).toBe('Confirm?')
-  await ui.unmount()
 })
 
 test('Compact armed again after a run waits its own five seconds', async ($, on) => {

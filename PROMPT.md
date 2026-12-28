@@ -67,14 +67,14 @@ Texts, left to right:
    1:00 down in a `5m` one; when cold, `next message rewrites 298k tokens` from `recacheTokens`, and nothing if
    that is unknown or 0.
 5. Figures, each a label with `dimColor` and a value: `ctx` with the context tokens (left out when unknown), then
-   one per rate limit with its rounded percent, `7%`. `five_hour` is labelled `5h`, `seven_day` is `wk`, any other
-   kind keeps its own name. A value is coloured `warning` from 70 % and `error` from 90 %, by the
+   one per rate limit with its rounded percent, `7%`. The label is the kind with `five_hour` turned into `5h`,
+   `seven_day` into `wk` and every `_` into a space: `5h`, `wk`, `wk opus`, `spend limit`. A value is coloured `warning` from 70 % and `error` from 90 %, by the
    rounded percent it shows (`ctx` by `context.percent`). A coloured limit is followed by the time until it resets, `dimColor`: `41m`, `3h05m`,
    `4d5h`, rounded down. Leave out a limit whose reset time has passed; a limit without a reset time stays,
    with no time after it.
 6. `ⓘ` (U+24D8), a `plain`, `dimColor` button that toggles `info`.
 
-Token counts: `186k` from 1000 up (rounded), the plain number below.
+Token counts: `1.2M` from 999500 up (one decimal), `186k` from 1000 up (rounded), the plain number below.
 
 While `info` is true, these lines stand under the row, `dimColor`, followed by a `Link` labelled
 `Prompt caching - Anthropic docs` to `https://platform.claude.com/docs/en/build-with-claude/prompt-caching`:
@@ -134,8 +134,8 @@ warm, and the time left is at most a quarter of its lifetime
 
 ## Compact
 
-Shown when `e.props.isWorking` is false and the cache is cold or the context is 200000 tokens or more. A
-compaction cannot be undone, so it takes two presses.
+Shown when `e.props.isWorking` is false and the context is 200000 tokens or more, or 20000 or more when the cache is
+cold; not when the context size is unknown. A compaction cannot be undone, so it takes two presses.
 
 - First press: sets `armed`, the label turns from `Compact` to `Confirm?`. After 5 seconds it disarms by itself.
 - For 500 ms after that press, and while a compaction is queued or running, a press does nothing. Decide this from

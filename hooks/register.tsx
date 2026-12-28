@@ -13,15 +13,16 @@ const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
 // From here down the time left is shown, and read again, by the second.
 const BY_SECOND = 5 * MINUTE
-const LABELS: Record<string, string> = { five_hour: '5h', seven_day: 'wk' }
 // The bar, in every state.
 const BLUE = '#4a9ff5'
 // Every text of the row: a step under the app's own, like the bar under the prompt.
 const SIZE = 'footnote'
 // Keep warm asks for one word: the request is there to read the cache, not for its answer.
 const PING = 'Reply with the single word: ok'
-// Compact is offered from this many tokens of context, and whenever the cache is cold.
+// Compact is offered from this many tokens of context, and over a cold cache from
+// the smaller number: below it a compaction saves next to nothing.
 const BIG = 200_000
+const BIG_COLD = 20_000
 // How long an armed Compact waits for its second press.
 const ARMED_FOR = 5000
 // A confirming press counts only this long after the press that armed, so a
@@ -273,6 +274,11 @@ function pad(n: number): string {
 }
 
 function tokens(n: number): string {
+  // From where the thousands would round to `1000k`.
+  if (n >= 999_500) {
+    return `${(n / 1_000_000).toFixed(1)}M`
+  }
+
   return n >= 1000 ? `${Math.round(n / 1000)}k` : `${n}`
 }
 
@@ -328,7 +334,8 @@ function view(s: Snap): View | null {
     const percent = Math.round(limit.percentUsed)
     const tone = toneOf(percent)
     meters.push({
-      label: LABELS[limit.kind] ?? limit.kind,
+      // `5h`, `wk`, `wk opus`, `spend limit`.
+      label: limit.kind.replace('five_hour', '5h').replace('seven_day', 'wk').replaceAll('_', ' '),
       value: `${percent}%`,
       tone,
       // When a limit resets matters only once it is close.
@@ -392,7 +399,7 @@ export const register: Register = on => {
     // it), Keep warm only in the last quarter of the cache's lifetime - earlier
     // a press buys little, once cold it would write the whole conversation again.
     const canWarm = !e.props.isWorking && v.canWarm
-    const canCompact = !e.props.isWorking && (v.isCold || ctx >= BIG)
+    const canCompact = !e.props.isWorking && ctx >= (v.isCold ? BIG_COLD : BIG)
     // A part of the bar is a coloured Box inside a track: a hairline in the
     // apps, a row of cells in the terminal.
     const isTerminal = e.surface === 'terminal'

@@ -39,7 +39,7 @@ Rather not run someone else's code? Paste [PROMPT.md](PROMPT.md) into Claude Cod
 | Button | When it shows | What it does | What it costs |
 | --- | --- | --- | --- |
 | **Keep warm** | Last 15 minutes of an hour, last 1:15 of 5 minutes | Restarts the clock with one tiny request | About 0.1x the input price of the context |
-| **Compact** | The cache is cold, or the context is 200k or more | Runs `/compact`; press twice to confirm | The same as typing `/compact` |
+| **Compact** | The context is 200k or more, or 20k or more once the cache is cold | Runs `/compact`; press twice to confirm | The same as typing `/compact` |
 
 On a subscription the cost counts against your limits instead of money.
 
@@ -63,5 +63,4 @@ Changes show in a new session.
 - [Details and limits](docs/details.md): exact rules, messages, permissions, known limits
 - [Development](docs/develop.md): run from a folder, test, release
 
-Idea and first look: [iamomiid/cache-countdown](https://github.com/iamomiid/cache-countdown) (MIT). License:
-[MIT](LICENSE).
+License: [MIT](LICENSE).
