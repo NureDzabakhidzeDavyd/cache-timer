@@ -166,3 +166,7 @@ for the engine, so a new engine call is also tried once in a real session before
 The idea and the first look come from [iamomiid/cache-countdown](https://github.com/iamomiid/cache-countdown)
 (MIT), and so do the two buttons. This is an independent, smaller implementation: it draws the figures the
 engine reports and never sends anything on a timer.
+
+## License
+
+[MIT](LICENSE)
