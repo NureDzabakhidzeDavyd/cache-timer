@@ -17,6 +17,9 @@ Loaded into every session by `CLAUDE_CODE_PLUGIN_DIRS` in the `env` block of `~/
 (remove the key to switch the mod off). A Desktop session reads the folder when it starts: look at a change
 in a new session.
 
+Others install it from this repository (`.claude-plugin/marketplace.json`): raise `version` in
+`.claude-plugin/plugin.json` with every change to the mod, or their update finds nothing.
+
 Before editing, load the `plugin-authoring` skill: it names the API types file of the running engine and the examples.
 The mods API is early access and changes between releases.
 

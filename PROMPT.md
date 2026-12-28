@@ -20,8 +20,8 @@ the engine's types disagree with this text, follow the types and tell me what yo
 - `tests/cache-timer.test.ts`: the tests
 
 State under the plugin name `cache-timer`: `snap` (null at first), `armed` (false), `info` (false). `snap` is
-`{ now, cache, context, limits }`: the clock reading, then `promptCache` (null when absent), `context` and
-`rateLimits` from `$.session.usage()`. The contract may not import, so spell those shapes out in it.
+`{ now, cache, context, limits, isRecalled }`: the clock reading, then `promptCache` (null when absent), `context` and
+`rateLimits` from `$.session.usage()`, and whether they were recalled (see "A session opened again"). The contract may not import, so spell those shapes out in it.
 
 ## Reading the figures
 
@@ -34,6 +34,20 @@ timer with `$.clock.after`, cancelling the one before it. It returns the snap, o
   cold or when the reading failed. A failed reading keeps the last figures and never stops the timer.
 - Run it on `session.start` (which also sets `armed` to false), on `session.measure`, and after each button's
   work. Both hooks then return `next(e)`.
+
+## A session opened again
+
+The engine has no `promptCache` until such a session gets its first answer, so the mod keeps its own copy in
+`$.store`, under the key `last:<session id>` (`$.session.id()`).
+
+- When `refresh` finds a `promptCache`: after everything else, set that key to its `isWarm`, `expiresAt`, `ttl` and
+  `recacheTokens`, but only when they differ from the ones last written.
+- When it finds none, but `context.tokens` is known: read the key. Found: that is the cache, with `isRecalled`
+  true. Not found: cache is null.
+- When `context.tokens` is unknown too: cache is null. Nothing was said yet, or a compaction has replaced the
+  conversation the kept figures are of. Do not hook `session.compact`: the engine does not show it to a user's mod.
+- On `session.start`, after `refresh`: delete all but the last 200 of `$.store.keys()`.
+- A store that fails must never stop the countdown or the row.
 
 ## The row
 
@@ -99,7 +113,8 @@ With no figures, the tail holds only the info button. W is 6 and S is 1; on `ter
 
 ## Keep warm
 
-Shown when `e.props.isWorking` is false, the cache is warm, and the time left is at most a quarter of its lifetime
+Shown when `e.props.isWorking` is false, `isRecalled` is false (there is no request to repeat yet), the cache is
+warm, and the time left is at most a quarter of its lifetime
 (15:00 of an hour, 1:15 of five minutes). A press:
 
 1. Does nothing while a Keep warm request is out or a compaction is queued or running.
@@ -134,14 +149,16 @@ compaction cannot be undone, so it takes two presses.
 
 ## Limits
 
-The mod sends a request only on a press, never on a timer. It uses no files, network or processes. The only calls
-on `$` are `clock.after`, `clock.now`, `command.run`, `model.fork`, `session.usage`, `state.get`, `state.set`,
-`ui.resolve` and `ui.toast`.
+The mod sends a request only on a press, never on a timer. It uses no network or processes, and no files but
+its own store. The only calls on `$` are `clock.after`, `clock.now`, `command.run`, `model.fork`, `session.id`,
+`session.usage`, `state.get`, `state.set`, `store.delete`, `store.get`, `store.keys`, `store.set`, `ui.resolve` and
+`ui.toast`.
 
 ## Check it
 
 1. Write tests with a mocked clock for: every state of the row, the edges 5:00, 15:00 and 1:15, the 70 % and 90 %
-   colours, each toast above, a double click on Compact, and a reading that fails.
+   colours, each toast above, a double click on Compact, a reading that fails, a store that fails, and
+   a session opened again (warm, cold, compacted).
 2. Run `claude plugin validate ~/cache-timer` and `claude plugin test ~/cache-timer`. Fix the mod until both pass
    ("passed with warnings" is a pass: leave the notes about a README, licence, icon or author alone), show me the
    output, and check that the `calls:` line lists nothing beyond the calls above.

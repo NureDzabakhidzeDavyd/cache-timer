@@ -1,0 +1,6 @@
+{
+  "name": "cache-timer",
+  "description": "The cache-timer mod: a row above the prompt with the prompt cache's time left, context size and rate limits",
+  "owner": { "name": "davyd" },
+  "plugins": [{ "name": "cache-timer", "source": "./" }]
+}

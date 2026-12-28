@@ -39,8 +39,21 @@ type Figures = Pick<SessionUsage, 'promptCache'> & Partial<SessionUsage>
 // The hooks here stand for the engine: its clock, its figures, and the band
 // it draws where the mod draws nothing. Then the session starts.
 // `figures` as a function is asked at every reading, and may throw.
-async function start($: Engine, on: On, figures: Figures | (() => Figures)) {
+// `stored` is what the mod's own store holds, from earlier sessions too; null
+// is a store that cannot be reached.
+async function start(
+  $: Engine,
+  on: On,
+  figures: Figures | (() => Figures),
+  stored: Map<string, unknown> | null = new Map(),
+) {
   const clock = mock.clock(on, { now: START })
+  const locked = { deny: 'locked' }
+  on('store.get', (_$, e) => (stored ? { value: stored.get(e.key) } : locked))
+  on('store.keys', () => (stored ? { value: [...stored.keys()] } : locked))
+  on('store.set', (_$, e) => (stored ? { value: void stored.set(e.key, e.value) } : locked))
+  on('store.delete', (_$, e) => (stored ? { value: void stored.delete(e.key) } : locked))
+  on('session.id', () => ({ value: 's1' }))
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
   on('session.measure', (_$, e) => ({ changed: e.changed }))
   on('session.usage', () => ({
@@ -981,4 +994,94 @@ test('Compact that rejects or could not start: a toast says why and the countdow
   const later = await $.ui.mount(BAND)
   expect(await later.find({ type: 'Text', text: /^29m$/ })).toBeDefined()
   await later.unmount()
+})
+
+// What the mod's store holds of a session closed with `left` to go.
+const closed = (left: number, id = 's1') =>
+  new Map<string, unknown>([[`last:${id}`, { ...warm('1h', left), recacheTokens: 186_000 }]])
+// What the engine says of a session opened again, before its first answer (2.1.358).
+const reopened = { promptCache: undefined, context: holding(186_000) }
+
+test('a session opened again shows the kept time before its first answer, then the live one', async ($, on) => {
+  let live: Figures = reopened
+  const clock = await start($, on, () => live, closed(14 * MINUTE))
+  const ui = await $.ui.mount(BAND)
+
+  await expectPlain(ui, /^14m$/)
+  expect(await ui.find({ type: 'Text', text: /^186k$/ })).toBeDefined()
+  // Nothing was sent yet in this session: there is no request for Keep warm to repeat.
+  expect(await ui.find({ key: 'keep-warm' })).toBeUndefined()
+
+  await clock.advance(MINUTE)
+  expect(await ui.find({ type: 'Text', text: /^12m$|^13m$/ })).toBeDefined()
+
+  live = { promptCache: warm('1h', 60 * MINUTE), context: holding(190_000) }
+  await $.session.measure(TURN_ENDED)
+  expect(await ui.find({ type: 'Text', text: /^5\dm$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^190k$/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a session opened after its cache lapsed says cold and what the next message rewrites', async ($, on) => {
+  await start($, on, reopened, closed(-HOUR))
+  const ui = await $.ui.mount(BAND)
+
+  expect(await ui.find({ type: 'Text', text: /^cold$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^next message rewrites 186k tokens$/ })).toBeDefined()
+  expect(await ui.find({ key: 'compact' })).toBeDefined()
+  await ui.unmount()
+})
+
+test("another session's figures are not shown", async ($, on) => {
+  await start($, on, reopened, closed(14 * MINUTE, 's2'))
+  const ui = await $.ui.mount(BAND)
+
+  expect(await ui.find({ type: 'Text', text: /^14m$/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /^empty band$/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('the figures are kept once per change, for the last 200 sessions', async ($, on) => {
+  const stored = new Map<string, unknown>(Array.from({ length: 201 }, (_, n) => [`last:old${n}`, 0]))
+  const clock = await start(
+    $,
+    on,
+    { promptCache: warm('1h', 50 * MINUTE), context: holding(186_000) },
+    stored,
+  )
+
+  // 201 old ones and this one: the two first seen go.
+  expect(stored.size).toBe(200)
+  expect(stored.has('last:old1')).toBe(false)
+  expect(stored.has('last:old2')).toBe(true)
+  expect(stored.get('last:s1')).toMatchObject({ expiresAt: START + 50 * MINUTE, ttl: '1h' })
+
+  // Nothing new to keep: the ticks that follow write nothing.
+  stored.delete('last:s1')
+  await clock.advance(3 * MINUTE)
+  expect(stored.has('last:s1')).toBe(false)
+})
+
+test('a store that fails costs the row nothing', async ($, on) => {
+  const clock = await start($, on, { promptCache: warm('1h', 4 * MINUTE + 42 * SECOND) }, null)
+  const ui = await $.ui.mount(BAND)
+
+  await expectPlain(ui, /^4:42$/)
+  // Still by the second, not by the minute of a failed reading.
+  await clock.advance(2 * SECOND)
+  await expectPlain(ui, /^4:(40|39)$/)
+  await ui.unmount()
+})
+
+test('a session opened again and compacted: the kept figures are not of it any more', async ($, on) => {
+  let live: Figures = reopened
+  const clock = await start($, on, () => live, closed(14 * MINUTE))
+  const ui = await $.ui.mount(BAND)
+  expect(await ui.find({ type: 'Text', text: /^14m$/ })).toBeDefined()
+
+  // The engine has no context size from a compaction to the next answer.
+  live = { promptCache: undefined }
+  await clock.advance(MINUTE)
+  expect(await ui.find({ type: 'Text', text: /^1\dm$/ })).toBeUndefined()
+  await ui.unmount()
 })

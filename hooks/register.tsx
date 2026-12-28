@@ -29,6 +29,8 @@ const ARMED_FOR = 5000
 const CONFIRM_AFTER = 500
 // With less than this left, a Keep warm may reach the API after the cache has lapsed.
 const TOO_LATE = 5000
+// How many sessions' last figures are kept for when they are opened again.
+const KEPT = 200
 // What the row means, for whoever presses the glyph at its end.
 const NOTE = [
   'Claude caches this conversation for 5 min or 1 h after each request.',
@@ -68,9 +70,38 @@ let isWarming = false
 let isCompacting = false
 // True for the first half second after Compact was armed.
 let isTooSoon = false
+// What `keep` last wrote, so that an unchanged reading writes nothing.
+let kept = ''
 
 function why(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
+}
+
+// Keeps the cache's figures for the next time this session is opened.
+async function keep($: EngineInterface, cache: Snap['cache']): Promise<void> {
+  const key = `last:${await $.session.id()}`
+  const text = key + JSON.stringify(cache)
+
+  if (text !== kept) {
+    await $.store.set(key, cache)
+    kept = text
+  }
+}
+
+// A session opened again has no cache figures until its next answer: the ones
+// kept from its last one stand in, null where there are none.
+async function recall($: EngineInterface): Promise<Snap['cache']> {
+  return ((await $.store.get(`last:${await $.session.id()}`)) as Snap['cache'] | undefined) ?? null
+}
+
+// ponytail: drops the sessions first seen longest ago, not the ones least used;
+// one still in use is written again at its next answer.
+async function prune($: EngineInterface): Promise<void> {
+  const keys = await $.store.keys()
+
+  for (const key of keys.slice(0, -KEPT)) {
+    await $.store.delete(key)
+  }
 }
 
 // Reads the engine's figures, stores them (the write redraws the row) and
@@ -83,20 +114,38 @@ async function refresh($: EngineInterface): Promise<Snap | null> {
 
   try {
     const [usage, now] = await Promise.all([$.session.usage(), $.clock.now()])
+    const live = usage.promptCache
+    // No context size: nothing was said yet, or a compaction has replaced what the
+    // kept figures are of (`session.compact` itself is not shown to a user's mod).
+    const last = live || usage.context.tokens === undefined ? null : await recall($)
     const next: Snap = {
       now,
-      cache: usage.promptCache ?? null,
+      cache: live
+        ? {
+            isWarm: live.isWarm,
+            expiresAt: live.expiresAt,
+            ttl: live.ttl,
+            recacheTokens: live.recacheTokens,
+          }
+        : last,
       context: usage.context,
       limits: usage.rateLimits,
+      isRecalled: last !== null,
     }
     await update($, snap, () => next)
     seen = next
+
 
     const left = msLeft(next)
 
     if (left > 0) {
       // Just past the next change of the shown time: a second or a minute.
       wait = (left % (left <= BY_SECOND ? 1000 : MINUTE)) + 50
+    }
+
+    // Last: a store that is locked or full loses the next opening, not the row.
+    if (live) {
+      await keep($, next.cache)
     }
   } catch {
     // The row keeps its last figures; the timer below tries again.
@@ -296,7 +345,8 @@ function view(s: Snap): View | null {
     parts: Array.from({ length: count }, (_, i) => share(left - i * part, part)),
     isCold,
     // 15 minutes of an hour, 1:15 of five: wide enough to be met on purpose.
-    canWarm: !isCold && left <= (count * part) / 4,
+    // In a session opened again there is no request yet for it to repeat.
+    canWarm: !isCold && !s.isRecalled && left <= (count * part) / 4,
     note: isCold
       ? rewrite
         ? `next message rewrites ${tokens(rewrite)} tokens`
@@ -313,6 +363,7 @@ export const register: Register = on => {
     // A reload keeps the state and drops the timer that would disarm it.
     await update($, armed, () => false)
     await refresh($)
+    await prune($).catch(() => {})
 
     return next(e)
   })

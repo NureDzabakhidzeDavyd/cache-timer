@@ -8,6 +8,8 @@ export type Snap = {
   cache: { isWarm: boolean; expiresAt?: number; ttl: '5m' | '1h'; recacheTokens?: number } | null
   context: { tokens?: number; percent?: number }
   limits: { kind: string; percentUsed: number; resetsAt?: string }[]
+  /** The cache is from the last time this session was open. */
+  isRecalled: boolean
 }
 
 declare module 'claude-code' {

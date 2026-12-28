@@ -9,6 +9,39 @@ Warm, about to lapse, cold:
 <img src="docs/lapsing.png" width="780" alt="About to lapse, light theme: 4:29, part of the first bar part left, the Keep warm button and the note 'about to lapse'">
 <img src="docs/cold.png" width="780" alt="Cold, dark theme: an empty bar, the Compact button and the note 'next message rewrites 189k tokens'">
 
+## Install
+
+**In the Desktop app**, no terminal needed: **+** next to the prompt box, **Plugins**, **Add marketplace**, enter
+`NureDzabakhidzeDavyd/cache-timer`, then **Add plugin**.
+
+**Or one line in a terminal**; the Desktop app picks it up too:
+
+```bash
+claude plugin install cache-timer --marketplace NureDzabakhidzeDavyd/cache-timer
+```
+
+Open a new session and send a message: the row appears after the first reply.
+
+<details>
+<summary>Update, remove, or build it yourself</summary>
+
+Update, then open a new session:
+
+```bash
+claude plugin marketplace update cache-timer && claude plugin update cache-timer@cache-timer
+```
+
+Remove:
+
+```bash
+claude plugin uninstall cache-timer@cache-timer
+```
+
+Rather not run someone else's code? Paste the whole of [PROMPT.md](PROMPT.md) into a new Claude Code session and
+Claude writes the mod on your machine. The code will differ from this one; the behaviour should not.
+
+</details>
+
 ## Why
 
 Claude Code keeps the conversation in Anthropic's prompt cache for 5 minutes or 1 hour after each request.
@@ -50,10 +83,15 @@ column (a side panel, a phone) the figures move under the cache as one group, an
 beside the bar go under it. In the terminal the bar is 18 cells. Before the first reply of a conversation
 there is nothing to show, and the mod draws nothing.
 
+A session you **open again** shows its row at once, before you type: the time and the cost of a cold message are
+kept from its last reply. Keep warm waits for the first reply there.
+
 ## What it does and does not do
 
 It reads the figures Claude Code already has (`$.session.usage()`), reads the clock, keeps three small values
-of its own and draws. No files, no network of its own, no processes.
+of its own and draws. No network of its own, no processes, and it never reads your conversation. For a session
+opened again it keeps a few numbers per session (when the cache ends, its lifetime, its tokens) in its own
+store under `~/.claude/plugins/store/`, for the last 200 sessions.
 
 It sends a request only when you press a button, never by itself, so it costs nothing until then:
 
@@ -70,37 +108,22 @@ a press counts against the 5 hour and weekly limits instead of money.
 
 ```text
 hooks: session.start, session.measure, ui.render{component=AbovePrompt}
-calls: $.clock.after, $.clock.now, $.command.run, $.model.fork, $.session.usage, $.state.get, $.state.set, $.ui.resolve, $.ui.toast
+calls: $.clock.after, $.clock.now, $.command.run, $.model.fork, $.session.id, $.session.usage, $.state.get, $.state.set, $.store.delete, $.store.get, $.store.keys, $.store.set, $.ui.resolve, $.ui.toast
 ```
 
 `$.model.fork` is Keep warm; `$.command.run` runs `/compact` and no other command. The mod never keeps the
 cache warm by itself, and its only notifications are the toasts after a press.
 
-## Get it
+## Develop
 
-Two ways to the same row:
-
-- **Load this copy**: clone the repository and follow the next section.
-- **Build your own**: if you would rather not run someone else's code, paste the whole of [PROMPT.md](PROMPT.md)
-  into a new Claude Code session. It describes the files, the row, both buttons and the tests, and Claude writes
-  the mod on your machine. The code will differ from this one; the behaviour should not. It asks before it
-  switches the mod on.
-
-## Load it
-
-Name the folder in the `env` block of `~/.claude/settings.json`; every new session then loads it:
+To run the mod from a working copy instead of an install, name its folder in the `env` block of
+`~/.claude/settings.json`; every new session then loads it:
 
 ```json
 { "env": { "CLAUDE_CODE_PLUGIN_DIRS": "/absolute/path/to/cache-timer" } }
 ```
 
-Remove the key to switch the mod off. For one terminal session without touching settings:
-
-```bash
-claude --plugin-dir /absolute/path/to/cache-timer
-```
-
-## Develop
+An installed copy sees a change only when `version` in `.claude-plugin/plugin.json` goes up.
 
 The Desktop app runs its own copy of the engine, usually newer than `claude` on PATH. Check with that one:
 
@@ -124,12 +147,14 @@ for the engine, so a new engine call is also tried once in a real session before
 
 ## Limits
 
+- In a session opened again the row shows the figures as they were kept. A cache that is still warm can miss all
+  the same if something changed since: another model, other tools, a new Claude Code version.
 - The time is the engine's estimate of when the cache entry expires; anything that shortens a lifetime on
   Anthropic's side is not seen.
 - While the cache is cold the row re-reads the figures once a minute and at the end of each turn, so after a
   message re-warms the cache it can still say `cold` for up to a minute.
 - After a compaction the engine has no context size until the next request: `ctx` leaves the row and comes
-  back, smaller, with the next message.
+  back, smaller, with the next message. In a session opened again the whole row goes until then.
 - Compact goes through `/compact` because the apps refuse a mod's direct compaction call (engine 2.1.355:
   "not available in a headless session yet").
 - The mods API is early access and changes between Claude Code releases. Written and tested on engine
