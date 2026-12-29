@@ -1,7 +1,5 @@
 # Details and limits
 
-![Warm, light theme: 58m, a bar across the row, ctx 183k, 5h 4%, wk 13%, and the note open under it with its link to the docs](warm.png)
-
 ## Keep warm
 
 Shows only while Claude is not working. It asks Claude for the single word `ok` over the conversation as it was last

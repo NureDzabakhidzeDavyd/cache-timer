@@ -19,7 +19,7 @@ the engine's types disagree with this text, follow the types and tell me what yo
 - `types/index.d.ts`: the state contract
 - `tests/cache-timer.test.ts`: the tests
 
-State under the plugin name `cache-timer`: `snap` (null at first), `armed` (false), `compacting` (false), `info` (false). `snap` is
+State under the plugin name `cache-timer`: `snap` (null at first), `armed` (false), `compacting` (false). `snap` is
 `{ now, cache, context, limits, isRecalled, causes?, miss? }`: the clock reading, then `promptCache` (null when absent), `context` and
 `rateLimits` from `$.session.usage()`, and whether they were recalled (see "A session opened again"); `causes` and `miss` are in "Why the cache missed". The contract may not import, so spell those shapes out in it.
 
@@ -88,18 +88,8 @@ Texts, left to right:
    rounded percent it shows (`ctx` by `context.percent`). A coloured limit is followed by the time until it resets, `dimColor`: `41m`, `3h05m`,
    `4d5h`, rounded down. Leave out a limit whose reset time has passed; a limit without a reset time stays,
    with no time after it.
-6. `ⓘ` (U+24D8), a `plain`, `dimColor` button that toggles `info`.
 
 Token counts: `1.2M` from 999500 up (one decimal), `186k` from 1000 up (rounded), the plain number below.
-
-While `info` is true, these lines stand under the row, `dimColor`, followed by a `Link` labelled
-`Prompt caching - Anthropic docs` to `https://platform.claude.com/docs/en/build-with-claude/prompt-caching`:
-
-```text
-Claude caches this conversation for 5 min or 1 h after each request.
-Warm: the next message reads it at 2.5-10 % of the input price, depending on the model. Cold: it is written again at 1.25-2x.
-Keep warm restarts the clock with one small request. Compact shrinks what is cached.
-```
 
 ## Layout
 
@@ -107,25 +97,22 @@ The boxes, with their keys and props. The row wraps, so on a phone the figures g
 two buttons go under the bar; the bar takes the free width.
 
 ```text
-Box                flexDirection=column rowGap=xs
-  Box row          alignItems=center flexWrap=wrap columnGap=lg
-    Box cache      flexGrow=1 flexShrink=1 minWidth=0 alignItems=center flexWrap=wrap columnGap=sm
-      Box head     flexGrow=S flexShrink=1 minWidth=0 alignItems=center flexWrap=wrap gap=sm
-        Box time   flexShrink=0
-        Box bar    width=W flexGrow=S flexShrink=1 minWidth=0 alignItems=center gap=xs
-          Box track-0, track-1 ...   flexGrow=1, height and backgroundColor of the track
-            Box part-0, part-1 ...   width="<fill>%", same height, backgroundColor of the fill
-        Box buttons   flexShrink=0 gap=xs   (only when a button shows)
-          Button keep-warm
-          Button compact
-      Text         the note
-    Box figures    alignItems=center flexWrap=wrap columnGap=G
-      Box          flexShrink=0 gap=xs   (one per figure except the last)
-      Box tail     flexShrink=0 alignItems=center gap=G   (the last figure in its own flexShrink=0 gap=xs Box, then Button info)
-  Box note         flexDirection=column   (only while info is true)
+Box row          alignItems=center flexWrap=wrap columnGap=lg
+  Box cache      flexGrow=1 flexShrink=1 minWidth=0 alignItems=center flexWrap=wrap columnGap=sm
+    Box head     flexGrow=S flexShrink=1 minWidth=0 alignItems=center flexWrap=wrap gap=sm
+      Box time   flexShrink=0
+      Box bar    width=W flexGrow=S flexShrink=1 minWidth=0 alignItems=center gap=xs
+        Box track-0, track-1 ...   flexGrow=1, height and backgroundColor of the track
+          Box part-0, part-1 ...   width="<fill>%", same height, backgroundColor of the fill
+      Box buttons   flexShrink=0 gap=xs   (only when a button shows)
+        Button keep-warm
+        Button compact
+    Text         the note
+  Box figures    alignItems=center flexWrap=wrap columnGap=G
+    Box          flexShrink=0 gap=xs   (one per figure)
 ```
 
-With no figures, the tail holds only the info button. W is 6 and S is 1; on `terminal` W is 18 and S is 0. G is `lg`; on `mobile` it is 2.
+W is 6 and S is 1; on `terminal` W is 18 and S is 0. G is `lg`; on `mobile` it is 2.
 
 ## Keep warm
 

@@ -1,6 +1,6 @@
 {
   "name": "cache-timer",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "A row above the prompt: time until the prompt cache goes cold, context size and rate limits",
   "author": { "name": "davyd" },
   "license": "MIT",

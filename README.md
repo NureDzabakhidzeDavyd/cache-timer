@@ -38,7 +38,6 @@ Rather not run someone else's code? Paste [PROMPT.md](PROMPT.md) into Claude Cod
 | `next message rewrites 189k tokens` | The cache is cold: what the next message writes again |
 | `cache missed: tools changed, ...` | The last message wrote the cache again although it was warm, and why |
 | `ctx` `5h` `wk` | Context size, 5 hour limit, weekly limit; coloured from 70 % and 90 % |
-| ⓘ | A short explanation and a link to Anthropic's docs |
 
 | Button | When it shows | What it does | What it costs |
 | --- | --- | --- | --- |
